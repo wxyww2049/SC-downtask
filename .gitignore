@@ -2,3 +2,12 @@
 __pycache__/
 *.o
 *.ninja*
+
+# Downloaded demo data and ModelScope metadata
+SC_downtask_demo_data/
+.msc
+
+# Downstream training outputs
+best_model_*.pth
+*.log
+slurm-*.out

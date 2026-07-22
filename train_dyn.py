@@ -10,9 +10,9 @@ from torchvision import models
 from sklearn.metrics import f1_score, accuracy_score, average_precision_score
 from collections import defaultdict
 
-S2_DIR_ORIG = "./demo_data/sentinel2"
-S2_DIR_COMP = "./demo_data/downstrem_syn_s2"
-LABEL_DIR = "./demo_data/labels"
+S2_DIR_ORIG = "./SC_downtask_demo_data/sentinel2"
+S2_DIR_COMP = "./SC_downtask_demo_data/downstem_syn_s2"
+LABEL_DIR = "./SC_downtask_demo_data/labels"
 
 NUM_CLASSES = 6
 CLASS_NAMES = ["Impervious", "Agriculture", "Forest_Veg", "Wetlands", "Soil", "Water"]
@@ -22,8 +22,8 @@ EPOCHS = 20
 LR = 1e-4
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-VAL_REGION = "2850_4139_13"
-TEST_REGION = "4240_3972_13"
+VAL_REGION = "4881_3344_13_2019_04"
+TEST_REGION = "4881_3344_13_2019_05"
 
 def seed_everything(seed=42):
     random.seed(seed)
@@ -176,17 +176,17 @@ def train_pipeline(run_name, s2_dir, train_filenames, val_filenames, pos_weights
             best_thresholds = epoch_thresholds
             torch.save(model.state_dict(), model_save_path)
 
-    print(f"✅ [{run_name}] 训练完成！验证集上搜索到的各类别最佳阈值: {np.round(best_thresholds, 2)}")
+    print(f"[{run_name}] Training complete. Best per-class validation thresholds: {np.round(best_thresholds, 2)}")
     return model_save_path, best_thresholds
 
 def test_evaluation(run_name, s2_dir, test_filenames, model_path, thresholds):
-    print(f"\n{'='*20} [Stage 2] 独立测试: {run_name} {'='*20}")
+    print(f"\n{'='*20} [Stage 2] Independent test: {run_name} {'='*20}")
     
     test_dataset = S2SceneDataset(s2_dir, LABEL_DIR, test_filenames, is_train=False)
     test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=4)
     
     model = get_multilabel_model(IN_CHANNELS, NUM_CLASSES).to(DEVICE)
-    model.load_state_dict(torch.load(model_path))
+    model.load_state_dict(torch.load(model_path, map_location=DEVICE, weights_only=True))
     model.eval()
     
     all_probs, all_targets = [], []
@@ -233,6 +233,7 @@ def test_evaluation(run_name, s2_dir, test_filenames, model_path, thresholds):
 
 if __name__ == "__main__":
     seed_everything(42)
+    print(f"Device: {DEVICE}")
     
     all_s2_files = glob.glob(os.path.join(S2_DIR_ORIG, "*.tif"))
     valid_filenames = []
@@ -242,7 +243,7 @@ if __name__ == "__main__":
             valid_filenames.append(fname)
     valid_filenames.sort()
     
-    print(f"✅ 有效数据对总数: {len(valid_filenames)}")
+    print(f"Valid data pairs: {len(valid_filenames)}")
     
     train_filenames, val_filenames, test_filenames = [], [], []
     for fname in valid_filenames:
@@ -253,10 +254,10 @@ if __name__ == "__main__":
         else:
             train_filenames.append(fname)
             
-    print("\n📊 最终数据划分情况:")
-    print(f"  - Train: {len(train_filenames)} 张")
-    print(f"  - Val  : {len(val_filenames)} 张 (所属地区: {VAL_REGION})")
-    print(f"  - Test : {len(test_filenames)} 张 (所属地区: {TEST_REGION})")
+    print("\nFinal dataset split:")
+    print(f"  - Train: {len(train_filenames)} images")
+    print(f"  - Val  : {len(val_filenames)} images (region prefix: {VAL_REGION})")
+    print(f"  - Test : {len(test_filenames)} images (region prefix: {TEST_REGION})")
     
     pos_weights = calculate_pos_weights(LABEL_DIR, train_filenames)
     
@@ -269,8 +270,8 @@ if __name__ == "__main__":
     test_metrics_comp = test_evaluation("COMPRESSED_S2", S2_DIR_COMP, test_filenames, comp_model_path, comp_thresholds)
     
     print("\n" + "="*70)
-    print("🏆 测 试 集 最 终 对 比 报 告 (Test Set Evaluation)")
-    print("   注: F1基于验证集搜索的阈值，mAP不受阈值影响基于原始概率")
+    print("FINAL TEST-SET COMPARISON (Test Set Evaluation)")
+    print("F1 uses validation-set thresholds; mAP uses raw probabilities and is threshold-independent.")
     print("="*70)
     print(f"{'Global Metric':<15s} | {'Original':<12s} | {'Compressed':<12s} | {'Diff (Gain/Drop)':<15s}")
     print("-" * 70)
@@ -290,7 +291,7 @@ if __name__ == "__main__":
     for i, name in enumerate(CLASS_NAMES):
         orig_ap = test_metrics_orig['per_class_ap'][i]
         comp_ap = test_metrics_comp['per_class_ap'][i]
-        # 如果测试集中不存在该类别，ap为NaN
+        # AP is NaN when the class has no ground-truth instance in the test set.
         if np.isnan(orig_ap):
             print(f"{name:<15s} | {'N/A (No GT)':<12s} | {'N/A (No GT)':<12s} | {'-':<15s}")
         else:
